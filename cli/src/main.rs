@@ -2,6 +2,7 @@
 //! Launches Discord Phoenix's own `Discord` wrapper directly; no third-party launcher involved.
 
 mod state;
+mod wrapper;
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -34,8 +35,9 @@ phoenix-stereo [command]       (no command = launch)
   set key=value ...                  edit config (enabled gain_db cbr force_celt music_signal fullband
                                      disable_dtx complexity lsb_depth apm_stereo_guard), applied live
   config                             print the effective config
-  install                            one-time setup: menu entry + patch watcher (autostart) + copies to ~/.local/share/phoenix-stereo
-  uninstall                          remove all of that (config and logs are kept)
+  install                            one-time setup: patch EVERY start of Discord Phoenix (its launcher script is wrapped,
+                                     original kept), menu entry, watcher (autostart); copies to ~/.local/share/phoenix-stereo
+  uninstall                          undo all of that, restoring the original launcher (config and logs are kept)
 ";
 
 fn main() -> ExitCode {
@@ -179,7 +181,9 @@ fn cmd_launch(args: &[&str]) -> Result<bool, String> {
     let (_, _, safe) = verify_file(&inst.media_core, true)?;
     let mut cmd = Command::new(&inst.launcher);
     cmd.args(pass);
-    if safe || own.contains(&"--force") {
+    if wrapper::is_wrapped(&inst.launcher) {
+        println!("Launching {} (its launcher already preloads the stereo hook)", inst.launcher.display());
+    } else if safe || own.contains(&"--force") {
         let hook = locate_hook(own)?;
         let preload = match std::env::var("LD_PRELOAD") {
             Ok(old) if !old.is_empty() => format!("{}:{old}", hook.display()),
@@ -211,6 +215,20 @@ fn cmd_check() -> Result<bool, String> {
     Ok(!s.is_problem())
 }
 
+/// A Discord update drops a fresh `phoenix-<version>/` with a pristine launcher: wrap it too.
+fn heal_wrappers() {
+    let hook = install_dir().join(HOOK_SO);
+    if !hook.is_file() {
+        return;
+    }
+    for inst in paths::find_installs() {
+        if let Ok(true) = wrapper::wrap(&inst.launcher, &hook) {
+            let v = inst.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            notify(false, "Phoenix Stereo: new Discord version", &format!("{} was installed by an update; its launcher is patched again.", v.trim_start_matches("phoenix-")));
+        }
+    }
+}
+
 fn watch_pidfile() -> PathBuf {
     paths::state_dir().join("watch.pid")
 }
@@ -229,13 +247,14 @@ fn cmd_watch() -> Result<bool, String> {
     let mut announced: Option<String> = None;
     let mut candidate: Option<(String, u32)> = None;
     loop {
+        heal_wrappers();
         let s = state::detect();
         let key = match &s {
             State::Unpatched { reason, .. } => format!("unpatched:{reason}"),
             State::Incompatible { version, .. } => format!("incompatible:{version}"),
             State::NoInstall => "noinstall".into(),
             State::Patched { .. } => "ok:patched".into(),
-            State::Ready { version } => format!("ok:ready:{version}"),
+            State::Ready { version, .. } => format!("ok:ready:{version}"),
         };
         let seen = match candidate.take() {
             Some((k, n)) if k == key => n + 1,
@@ -260,6 +279,9 @@ fn cmd_watch() -> Result<bool, String> {
 
 fn cmd_status() -> Result<bool, String> {
     println!("{}", state::detect().describe());
+    if let Some(i) = paths::find_installs().first() {
+        println!("Launcher: {} ({})", i.launcher.display(), if wrapper::is_wrapped(&i.launcher) { "wrapped: every start is patched" } else { "stock: only `phoenix-stereo launch` patches" });
+    }
     let cfg = load_config();
     println!("Config  : {} (enabled={} gain={:+}dB)", paths::ini_path().display(), cfg.enabled, cfg.gain_db);
     println!("Log     : {}", paths::log_path().display());
@@ -341,9 +363,16 @@ fn cmd_install() -> Result<bool, String> {
         &autostart_path(),
         format!("[Desktop Entry]\nType=Application\nName=Phoenix Stereo watcher\nComment=Notifies when the stereo patch is lost or broken\nExec=\"{}\" watch\nTerminal=false\nX-GNOME-Autostart-enabled=true\n", dst_exe.display()),
     )?;
+    for inst in paths::find_installs() {
+        match wrapper::wrap(&inst.launcher, &dst_hook) {
+            Ok(_) => println!("  - wrapped {}", inst.launcher.display()),
+            Err(e) => eprintln!("warning: could not wrap {}: {e}", inst.launcher.display()),
+        }
+    }
     let _ = Command::new(&dst_exe).arg("watch").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn();
     println!("Installed.");
-    println!("  - Start Discord from the app menu: \"Discord Phoenix (Stereo)\" (or run `phoenix-stereo`).");
+    println!("  - Every start of Discord Phoenix is now patched (menu, autostart, links, relaunch after an update).");
+    println!("    If it is already running, restart it once: `phoenix-stereo launch --restart`.");
     println!("  - A background watcher (autostarts with your session) shows a notification if the patch is lost,");
     println!("    e.g. Discord started the normal way, or an update broke compatibility. `phoenix-stereo check` tells you on demand.");
     Ok(true)
@@ -356,6 +385,11 @@ fn cmd_uninstall() -> Result<bool, String> {
         }
     }
     let _ = std::fs::remove_file(watch_pidfile());
+    for inst in paths::find_installs() {
+        if let Ok(true) = wrapper::unwrap(&inst.launcher) {
+            println!("restored {}", inst.launcher.display());
+        }
+    }
     let _ = std::fs::remove_file(desktop_path());
     let _ = std::fs::remove_file(autostart_path());
     let _ = std::fs::remove_dir_all(install_dir());

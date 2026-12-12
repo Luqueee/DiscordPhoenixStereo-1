@@ -17,7 +17,7 @@ pub enum State {
     /// Discord Phoenix is running but the patch is not active.
     Unpatched { pid: u32, reason: String },
     /// Not running; the newest installed build resolves 8/8, so the next `launch` will be patched.
-    Ready { version: String },
+    Ready { version: String, wrapped: bool },
     /// Not running; the newest installed build does not match the patch (usually after a Discord update).
     Incompatible { version: String, reason: String },
     NoInstall,
@@ -39,7 +39,8 @@ impl State {
                 }
             ),
             State::Unpatched { pid, reason } => format!("NOT PATCHED: Discord Phoenix (pid {pid}) is running without stereo: {reason}"),
-            State::Ready { version } => format!("READY: Discord Phoenix {version} is not running; `phoenix-stereo launch` will patch it"),
+            State::Ready { version, wrapped: true } => format!("READY: Discord Phoenix {version} is not running; every start will be patched"),
+            State::Ready { version, wrapped: false } => format!("READY: Discord Phoenix {version} is not running; `phoenix-stereo launch` will patch it (`phoenix-stereo install` patches every start)"),
             State::Incompatible { version, reason } => {
                 format!("INCOMPATIBLE: Discord Phoenix {version} does not match the patch ({reason}); stereo stays off until the patch is updated")
             }
@@ -111,7 +112,7 @@ pub fn detect() -> State {
         Ok(img) => {
             let r = resolve::resolve(&img);
             match r.entries.iter().find_map(|e| e.addr.as_ref().err()) {
-                None => State::Ready { version },
+                None => State::Ready { version, wrapped: crate::wrapper::is_wrapped(&newest.launcher) },
                 Some(reason) => State::Incompatible { version, reason: reason.clone() },
             }
         }

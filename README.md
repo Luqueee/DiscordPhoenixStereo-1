@@ -2,7 +2,7 @@
 
 Micro **estéreo real a 510 kbps** + booster de ganancia para el **Discord Phoenix oficial en Linux**,
 mediante un hook `LD_PRELOAD` en `libdiscord_media_core.so`. Escrito en Rust, sin dependencias externas.
-No parchea nada en disco y no usa lanzadores de terceros.
+No parchea binarios ni usa lanzadores de terceros: solo envuelve el script de arranque de 58 bytes de Discord (`phoenix-*/Discord`, se guarda el original y `uninstall` lo restaura).
 
 > ## ⚠️ Aviso / Disclaimer
 > **ES:** Este proyecto se ha hecho **únicamente con fines de aprendizaje** (ingeniería inversa de un binario
@@ -22,11 +22,13 @@ No parchea nada en disco y no usa lanzadores de terceros.
 ## Inicio rápido / Quick start
 
 ```sh
-./install.sh          # compila, comprueba tu build de Discord, crea la entrada de menú + el vigilante
+./install.sh          # compila, comprueba tu build de Discord, envuelve su arranque y activa el vigilante
 ```
 
-Abre **«Discord Phoenix (Stereo)»** desde el menú (o ejecuta `phoenix-stereo`). Si Discord ya está abierto
-(también en la bandeja), ejecuta una vez `phoenix-stereo launch --restart`.
+Tras instalar, **cualquier forma de abrir Discord sale parcheada**: menú, autoarranque, enlaces `discord://` y el
+relanzado tras una actualización (todas acaban en el script `phoenix-*/Discord`, que ahora precarga el hook). Cuando Discord
+instala una versión nueva, el vigilante envuelve también su script (y avisa). Si Discord ya está abierto (también en la bandeja),
+ejecuta una vez `phoenix-stereo launch --restart`. `phoenix-stereo` a secas y la entrada «Discord Phoenix (Stereo)» siguen funcionando.
 En Discord: Voz y vídeo → Perfil de entrada *Personalizado*, supresión de ruido / cancelación de eco / AGC desactivados.
 
 ## Saber si el parche está activo
@@ -47,7 +49,7 @@ El hook es **todo o nada**: si alguno de los 8 puntos no se resuelve exactamente
 phoenix-stereo verify         # offline: resuelve los 8 puntos y comprueba los prólogos, no toca nada
 phoenix-stereo gain +6        # ganancia -12..+30 dB, en vivo
 phoenix-stereo set cbr=false  # cualquier clave de config, en vivo (~/.config/phoenix-stereo/phoenix_stereo.ini)
-phoenix-stereo uninstall      # quita menú, vigilante y copias (config y logs se conservan)
+phoenix-stereo uninstall      # restaura el script original de Discord y quita menú, vigilante y copias (config y logs se conservan)
 ```
 
 * **Micro mono = dual-mono.** Obtienes la calidad (510 kbps, 20 kHz, sin cortes de silencio) pero no anchura;
