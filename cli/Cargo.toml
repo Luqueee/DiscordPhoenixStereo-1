@@ -1,0 +1,12 @@
+[package]
+name = "phoenix-stereo-linux-cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "phoenix-stereo"
+path = "src/main.rs"
+
+[dependencies]
+phoenix-stereo-shared = { path = "../shared" }
+phoenix-stereo-linux-core = { path = "../core" }

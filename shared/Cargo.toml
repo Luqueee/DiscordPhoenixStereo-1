@@ -1,0 +1,7 @@
+[package]
+name = "phoenix-stereo-shared"
+version = "0.1.0"
+edition = "2024"
+description = "Opus constants, x86-64 prologue length decoder and config, vendored from 99f9/PhoenixStereo (MIT)"
+
+[dependencies]
