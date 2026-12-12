@@ -28,7 +28,9 @@ No parchea binarios ni usa lanzadores de terceros: solo envuelve el script de ar
 Tras instalar, **cualquier forma de abrir Discord sale parcheada**: menú, autoarranque, enlaces `discord://` y el
 relanzado tras una actualización (todas acaban en el script `phoenix-*/Discord`, que ahora precarga el hook). Cuando Discord
 instala una versión nueva, el vigilante envuelve también su script (y avisa). Si Discord ya está abierto (también en la bandeja),
-ejecuta una vez `phoenix-stereo launch --restart`. `phoenix-stereo` a secas y la entrada «Discord Phoenix (Stereo)» siguen funcionando.
+ejecuta una vez `phoenix-stereo launch --restart`. `phoenix-stereo launch` (o `phoenix-stereo` a secas) arranca Discord **en segundo plano** y devuelve el terminal al instante
+(su salida va a `~/.local/state/phoenix-stereo/discord.log`; `--foreground` la deja en el terminal). `install` también crea el comando
+`~/.local/bin/phoenix-stereo` y la entrada de aplicación «Discord Phoenix (Stereo)», que aparece al buscar en el menú de aplicaciones.
 En Discord: Voz y vídeo → Perfil de entrada *Personalizado*, supresión de ruido / cancelación de eco / AGC desactivados.
 
 ## Saber si el parche está activo

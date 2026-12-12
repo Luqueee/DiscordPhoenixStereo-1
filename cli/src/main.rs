@@ -27,9 +27,11 @@ phoenix-stereo [command]       (no command = launch)
   check                              is the patch active right now? exit 0 = ok, 1 = problem (scriptable)
   watch                              background watcher: desktop notification when the patch is lost/broken
   verify [--so PATH|--install DIR]   resolve the 8 hook sites offline and check every prologue (touches nothing)
-  launch [--restart] [--install DIR] [--hook SO] [--force] [-- ARGS...]
+  launch [--restart] [--foreground] [--install DIR] [--hook SO] [--force] [-- ARGS...]
                                      verify, then start Discord Phoenix with the hook preloaded
-                                     (--restart closes a Discord that is already running unpatched)
+                                     runs in the background (output -> ~/.local/state/phoenix-stereo/discord.log);
+                                     --foreground keeps it attached to the terminal; --restart closes a Discord already
+                                     running unpatched
   status                             live hook status, config and log location
   gain <dB>                          set mic gain (-12..+30), applied live
   set key=value ...                  edit config (enabled gain_db cbr force_celt music_signal fullband
@@ -196,7 +198,31 @@ fn cmd_launch(args: &[&str]) -> Result<bool, String> {
         notify(true, "Phoenix Stereo: patch not applied", &msg);
         eprintln!("warning: {msg}");
     }
-    Err(format!("exec {}: {}", inst.launcher.display(), cmd.exec()))
+    if own.contains(&"--foreground") {
+        return Err(format!("exec {}: {}", inst.launcher.display(), cmd.exec()));
+    }
+    // Default: detach from the terminal; Discord's console output goes to a log file.
+    let log = paths::state_dir().join("discord.log");
+    std::fs::create_dir_all(paths::state_dir()).map_err(|e| e.to_string())?;
+    if std::fs::metadata(&log).is_ok_and(|m| m.len() > 5 << 20) {
+        let _ = std::fs::remove_file(&log);
+    }
+    let out = std::fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    cmd.stdin(Stdio::null()).stdout(out.try_clone().map_err(|e| e.to_string())?).stderr(out);
+    unsafe {
+        // new session: survives closing the terminal that started it
+        cmd.pre_exec(|| {
+            setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn().map_err(|e| format!("{}: {e}", inst.launcher.display()))?;
+    println!("Discord Phoenix started in the background (its output: {})", log.display());
+    Ok(true)
+}
+
+unsafe extern "C" {
+    fn setsid() -> i32;
 }
 
 // --------------------------------------------------------------------------- check / watch
@@ -330,6 +356,11 @@ fn desktop_path() -> PathBuf {
     home_join(".local/share/applications/discord-phoenix-stereo.desktop")
 }
 
+/// `~/.local/bin/phoenix-stereo` -> installed binary, so the command works from any terminal.
+fn bin_link_path() -> PathBuf {
+    home_join(".local/bin/phoenix-stereo")
+}
+
 fn autostart_path() -> PathBuf {
     home_join(".config/autostart/phoenix-stereo-watch.desktop")
 }
@@ -363,12 +394,25 @@ fn cmd_install() -> Result<bool, String> {
         &autostart_path(),
         format!("[Desktop Entry]\nType=Application\nName=Phoenix Stereo watcher\nComment=Notifies when the stereo patch is lost or broken\nExec=\"{}\" watch\nTerminal=false\nX-GNOME-Autostart-enabled=true\n", dst_exe.display()),
     )?;
+    let link = bin_link_path();
+    match std::fs::symlink_metadata(&link) {
+        Ok(m) if !m.file_type().is_symlink() => eprintln!("warning: {} exists and is not a symlink; left alone", link.display()),
+        _ => {
+            let _ = std::fs::create_dir_all(link.parent().unwrap());
+            let _ = std::fs::remove_file(&link);
+            match std::os::unix::fs::symlink(&dst_exe, &link) {
+                Ok(()) => println!("  - command: {} (needs ~/.local/bin in PATH)", link.display()),
+                Err(e) => eprintln!("warning: could not link {}: {e}", link.display()),
+            }
+        }
+    }
     for inst in paths::find_installs() {
         match wrapper::wrap(&inst.launcher, &dst_hook) {
             Ok(_) => println!("  - wrapped {}", inst.launcher.display()),
             Err(e) => eprintln!("warning: could not wrap {}: {e}", inst.launcher.display()),
         }
     }
+    let _ = Command::new("update-desktop-database").arg(desktop_path().parent().unwrap()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     let _ = Command::new(&dst_exe).arg("watch").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn();
     println!("Installed.");
     println!("  - Every start of Discord Phoenix is now patched (menu, autostart, links, relaunch after an update).");
@@ -389,6 +433,9 @@ fn cmd_uninstall() -> Result<bool, String> {
         if let Ok(true) = wrapper::unwrap(&inst.launcher) {
             println!("restored {}", inst.launcher.display());
         }
+    }
+    if std::fs::read_link(bin_link_path()).is_ok_and(|t| t == install_dir().join("phoenix-stereo")) {
+        let _ = std::fs::remove_file(bin_link_path());
     }
     let _ = std::fs::remove_file(desktop_path());
     let _ = std::fs::remove_file(autostart_path());
